@@ -81,6 +81,28 @@ test_that("caida_por_pais resta sin público a antes", {
   expect_true(is.na(c$antes[c$pais == "ESP"]))
 })
 
+test_that("temporadas_con_datos deja solo las temporadas del periodo con datos", {
+  t <- tabla_prueba()
+  expect_equal(temporadas_con_datos(t, 2014:2020, pais = "ENG"), c(2014:2018, 2020L))
+  expect_equal(temporadas_con_datos(t, 2019:2020, pais = "ESP"), 2020L)
+  expect_equal(temporadas_con_datos(t, 2014:2020), c(2014:2018, 2020L))   # todos los países
+  expect_equal(temporadas_con_datos(t, 2022:2025), integer(0))
+})
+
+test_that("texto_temporadas describe las temporadas como rango", {
+  expect_equal(texto_temporadas(2022:2023), "2022-23 a 2023-24")
+  expect_equal(texto_temporadas(c(2023L, 2022L)), "2022-23 a 2023-24")
+  expect_equal(texto_temporadas(2024L), "2024-25")
+  expect_equal(texto_temporadas(integer(0)), "sin datos")
+  expect_equal(texto_temporadas(c(2014L, 2015L, 2017L)), "2014-15 a 2015-16, 2017-18")
+})
+
+test_that("paises_por_temporada cuenta países distintos en cada temporada", {
+  p <- paises_por_temporada(tabla_prueba())
+  expect_equal(p$temporada, c(2014:2018, 2020L))
+  expect_equal(p$paises, c(rep(1L, 5), 2L))
+})
+
 test_that("periodo_de nombra el periodo de cada temporada", {
   expect_equal(periodo_de(c(2013L, 2014L, 2019L, 2020L, 2021L, 2025L)),
                c("Otra", "Antes", "Otra", "Sin público", "Otra", "Después"))

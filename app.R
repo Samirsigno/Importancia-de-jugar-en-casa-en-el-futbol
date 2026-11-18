@@ -15,6 +15,10 @@ source("R/datos.R")
 localia <- readRDS("datos/localia.rds")
 mapa    <- readRDS("datos/mapa.rds")
 mapa    <- merge(mapa, caida_por_pais(localia), by.x = "codigo", by.y = "pais")
+# Con "todos los países" solo se usan temporadas con (casi) todos: desde 2024-25 solo hay
+# datos de 11-12 países y mezclarlos compararía conjuntos distintos
+MIN_PAISES <- 26L
+TEMPORADAS_COMPLETAS <- with(paises_por_temporada(localia), temporada[paises >= MIN_PAISES])
 mundo   <- readRDS("datos/mundo.rds")
 partidos <- readRDS("datos/partidos.rds")
 # Como factores, para que los filtros de la tabla sean listas desplegables
@@ -44,8 +48,7 @@ etiquetas_mapa <- lapply(
 fmt_pct   <- function(x) if (is.na(x)) "s/d" else sprintf("%.1f%%", x)
 fmt_delta <- function(x) {
   if (is.na(x)) return("")
-  sprintf("%s%.1f puntos porcentuales de partidos ganados por temporada",
-          if (x < 0) "−" else "+", abs(x))
+  sprintf("%s%.1f puntos vs. antes", if (x < 0) "−" else "+", abs(x))
 }
 # Caja de valor: descripción y, en un segundo renglón, el cambio contra "antes"
 subtitulo_caja <- function(descripcion, cambio = NULL) {
@@ -61,10 +64,12 @@ estilos <- "
   .bg-blue   { background-color: #256abf !important; }
   .bg-orange { background-color: #b8461a !important; }
   .small-box h3 { font-size: 32px; }
-  .small-box p  { font-size: 14px; min-height: 60px; }
+  .small-box p  { font-size: 14px; min-height: 40px; }
   .small-box .cambio { font-weight: 600; font-size: 13px; }
   .box-title { font-size: 16px; }
   .leaflet-container { background: #eef2f5; }
+  .easy-button-button { width: auto !important; padding: 0 8px !important; }
+  .btn-mapa { font-size: 12px; font-weight: 600; color: #0b0b0b; }
   #tabla .selectize-dropdown { min-width: 140px; }
   #tabla thead td input { width: 100% !important; }
   #tabla thead .has-feedback .form-control { padding-left: 6px; padding-right: 20px; font-size: 13px; }
@@ -93,8 +98,9 @@ ui <- dashboardPage(
         fluidRow(column(12, div(
           class = "intro",
           h2("¿Cuánto pesa jugar en casa?"),
-          p("En la temporada 2020-21 casi todos los partidos se jugaron sin público, y el equipo local ganó menos. ",
-            strong("Haz clic en un país del mapa"), " para ver su historia (aleja el mapa para ver América y Asia).")
+          p("En la temporada 2020-21 casi todos los partidos se jugaron sin público, y el equipo local ganó menos ",
+            "(los cambios se miden en puntos porcentuales). ",
+            strong("Haz clic en un país del mapa"), " para ver su historia.")
         ))),
         fluidRow(column(12, div(class = "seleccion", uiOutput("seleccion")))),
         fluidRow(
@@ -114,10 +120,8 @@ ui <- dashboardPage(
         fluidRow(column(12, div(
           class = "intro",
           h2("Los partidos"),
-          p("Versión reducida del dataset: partidos de las temporadas 2014-15 a 2025-26 en 27 países. ",
-            "Si elegiste un país en el mapa, la tabla muestra solo ese país. ",
-            "Usa los filtros de cada columna o el buscador; por ejemplo, filtra ",
-            strong("Periodo = Sin público"), ".")
+          p("Partidos de 2014-15 a 2025-26 en 27 países (en 15 de ellos las temporadas completas llegan hasta 2023-24). ",
+            "Si elegiste un país en el mapa, solo se ve ese país.")
         ))),
         fluidRow(column(12, div(class = "seleccion", uiOutput("seleccion_tabla")))),
         fluidRow(box(width = 12, DTOutput("tabla")))
@@ -141,7 +145,15 @@ server <- function(input, output, session) {
     p <- pais_sel()
     if (is.null(p)) "Todos los países" else PAISES$nombre[PAISES$codigo == p]
   })
-  pct <- reactive(lapply(PERIODOS, function(t) resumen_periodo(localia, t, pais_sel())$pct_local))
+  # Temporadas de cada periodo que de verdad entran en el cálculo
+  temporadas_usadas <- reactive({
+    p <- pais_sel()
+    lapply(PERIODOS, function(t) {
+      if (is.null(p)) intersect(t, TEMPORADAS_COMPLETAS) else temporadas_con_datos(localia, t, p)
+    })
+  })
+  pct <- reactive(lapply(temporadas_usadas(), function(t) resumen_periodo(localia, t, pais_sel())$pct_local))
+  rango <- function(periodo) texto_temporadas(temporadas_usadas()[[periodo]])
 
   output$seleccion <- renderUI({
     if (is.null(pais_sel())) {
@@ -153,17 +165,18 @@ server <- function(input, output, session) {
   })
 
   output$caja_antes <- renderValueBox(valueBox(
-    fmt_pct(pct()$antes), "ganaba el local antes (2014-15 a 2018-19)",
+    fmt_pct(pct()$antes), sprintf("ganaba el local antes (%s)", rango("antes")),
     icon = icon("users"), color = "blue"
   ))
   output$caja_sin_publico <- renderValueBox(valueBox(
     fmt_pct(pct()$sin_publico),
-    subtitulo_caja("ganó sin público (2020-21)", pct()$sin_publico - pct()$antes),
+    subtitulo_caja(sprintf("ganó sin público (%s)", rango("sin_publico")),
+                   pct()$sin_publico - pct()$antes),
     icon = icon("user-slash"), color = "orange"
   ))
   output$caja_despues <- renderValueBox(valueBox(
     fmt_pct(pct()$despues),
-    subtitulo_caja("gana con público de vuelta (2022-23 a 2025-26)",
+    subtitulo_caja(sprintf("gana con público de vuelta (%s)", rango("despues")),
                    pct()$despues - pct()$antes),
     icon = icon("users"), color = "blue"
   ))
@@ -178,8 +191,23 @@ server <- function(input, output, session) {
         color = "#ffffff", weight = 1, label = etiquetas_mapa,
         highlightOptions = highlightOptions(weight = 2, color = "#0b0b0b", bringToFront = FALSE)
       ) |>
+      # Botones para ver los 27 países (América y Asia no caben en la vista de Europa)
+      addEasyButtonBar(
+        easyButton(icon = "<span class='btn-mapa'>Mundo</span>", title = "Ver los 27 países",
+                   # Centro al este del meridiano 0 para que la leyenda no tape China ni Japón
+                   onClick = JS("function(btn, map) { map.setView([15, 55], 1); }")),
+        easyButton(icon = "<span class='btn-mapa'>Europa</span>", title = "Volver a Europa",
+                   onClick = JS("function(btn, map) { map.setView([50, 12], 3); }"))
+      ) |>
       addLegend(position = "topright", colors = COLORES_CAIDA, labels = ETIQUETAS_CAIDA,
-                opacity = 0.9, title = HTML("Puntos que bajó<br>la victoria local"))
+                opacity = 0.9, title = HTML("Puntos que bajó<br>la victoria local")) |>
+      # La barra de botones no respeta `position`, así que se mueve a mano abajo a la
+      # izquierda, donde en ambas vistas solo hay océano (arriba tapaba EE. UU. y México)
+      htmlwidgets::onRender("function(el) {
+        var barra = el.querySelector('.easy-button-container');
+        var esquina = el.querySelector('.leaflet-bottom.leaflet-left');
+        if (barra && esquina) esquina.appendChild(barra);
+      }")
   })
 
   # Contorno del país elegido
@@ -212,11 +240,22 @@ server <- function(input, output, session) {
   output$tabla <- renderDT({
     datatable(
       partidos_sel()[, setdiff(names(partidos_sel()), "pais")],
-      rownames = FALSE, filter = "top",
+      rownames = FALSE, filter = "top", class = "compact stripe hover",
       # Sin scrollX: con él, las listas de los filtros quedan recortadas bajo el encabezado
       options = list(
-        pageLength = 15, lengthMenu = c(15, 50, 100),
-        language = list(url = "//cdn.datatables.net/plug-ins/1.13.6/i18n/es-ES.json"),
+        pageLength = 10, lengthMenu = c(10, 25, 50),
+        # Textos en español escritos aquí, para que no dependan de internet
+        language = list(
+          lengthMenu = "Mostrar _MENU_ registros",
+          search = "Buscar:",
+          info = "Mostrando _START_ a _END_ de _TOTAL_ registros",
+          infoEmpty = "Mostrando 0 a 0 de 0 registros",
+          infoFiltered = "(filtrado de un total de _MAX_ registros)",
+          zeroRecords = "No se encontraron partidos",
+          processing = "Procesando…",
+          loadingRecords = "Cargando…",
+          paginate = list(previous = "Anterior", `next` = "Siguiente")
+        ),
         # Los filtros de DT dicen "All"; al terminar de cargar la tabla se cambian a "Todos"
         initComplete = JS("function() {
           var cont = $(this.api().table().container());
@@ -235,14 +274,26 @@ server <- function(input, output, session) {
 
   output$grafica <- renderPlot({
     s <- serie_temporal(localia, pais_sel())
-    s <- s[s$temporada >= INICIO_GRAFICA, ]
+    if (is.null(pais_sel())) s <- s[s$temporada %in% TEMPORADAS_COMPLETAS, ]
+    # Todas las temporadas del eje, con NA donde no hay datos, para que la línea se corte
+    s <- merge(data.frame(temporada = INICIO_GRAFICA:2025L), s, all.x = TRUE)
     largo <- rbind(
       data.frame(temporada = s$temporada, pct = s$pct_local, quien = "Local"),
       data.frame(temporada = s$temporada, pct = s$pct_visita, quien = "Visitante")
     )
     largo$quien <- factor(largo$quien, levels = c("Local", "Visitante"))
-    ultimo <- largo[largo$temporada == max(largo$temporada), ]
+    # Etiqueta directa en el último punto con datos de cada serie
+    ultimo <- do.call(rbind, lapply(split(largo, largo$quien), function(d) {
+      d <- d[!is.na(d$pct), ]
+      d[which.max(d$temporada), ]
+    }))
     antes  <- pct()$antes
+    nota <- sprintf("Línea punteada: el local ganaba %.1f%% antes (%s).", antes, rango("antes"))
+    if (is.null(pais_sel())) {
+      nota <- paste0(nota, "\nTodos los países: hasta ",
+                     etiqueta_temporada(max(TEMPORADAS_COMPLETAS)),
+                     " (después solo hay 11-12 países).")
+    }
 
     ggplot(largo, aes(temporada, pct, colour = quien)) +
       annotate("rect", xmin = 2019.5, xmax = 2020.5, ymin = -Inf, ymax = Inf,
@@ -250,18 +301,19 @@ server <- function(input, output, session) {
       annotate("text", x = 2020, y = 64, label = "Sin público",
                colour = TINTA, size = 3.8, fontface = "bold") +
       geom_hline(yintercept = antes, linetype = "dashed", colour = TINTA, linewidth = 0.4) +
-      geom_line(linewidth = 0.9) +
-      geom_point(size = 1.6) +
+      geom_line(linewidth = 0.9, na.rm = TRUE) +
+      geom_point(size = 1.6, na.rm = TRUE) +
       geom_text(data = ultimo, aes(label = quien), hjust = -0.2, colour = TINTA, size = 4) +
       scale_colour_manual(values = c(Local = COLOR_LOCAL, Visitante = COLOR_VISITA), name = NULL) +
       scale_x_continuous(breaks = INICIO_GRAFICA:2025L, labels = etiqueta_eje,
+                         limits = c(INICIO_GRAFICA, 2025L),
                          expand = expansion(add = c(0.5, 0.8))) +
       scale_y_continuous(labels = function(x) paste0(x, "%"), breaks = seq(20, 60, 10)) +
       coord_cartesian(ylim = c(15, 66), clip = "off") +
-      labs(x = "Temporada", y = NULL,
-           caption = sprintf("Línea punteada: el local ganaba %.1f%% antes (2014-15 a 2018-19)", antes)) +
+      labs(x = "Temporada", y = NULL, caption = nota) +
       theme_minimal(base_size = 14) +
-      theme(legend.position = "top", legend.justification = "left",
+      # Sin leyenda: "Local" y "Visitante" ya están escritos al final de cada línea
+      theme(legend.position = "none",
             panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
             panel.grid.major.y = element_line(colour = "#e1e0d9"),
             axis.text = element_text(colour = "#898781"),

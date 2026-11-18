@@ -75,6 +75,34 @@ resumen_periodo <- function(tabla, temporadas, pais = NULL) {
   list(n = n, pct_local = if (n > 0) 100 * sum(t$local) / n else NA_real_)
 }
 
+# Temporadas de `temporadas` que sí tienen datos para un país (o para alguno, si pais = NULL).
+# Sirve para que las etiquetas de las cajas digan el rango real y no el teórico.
+temporadas_con_datos <- function(tabla, temporadas, pais = NULL) {
+  t <- if (is.null(pais)) tabla else tabla[tabla$pais == pais, ]
+  sort(intersect(as.integer(temporadas), as.integer(t$temporada)))
+}
+
+# Texto para unas temporadas: "2022-23 a 2023-24", "2024-25" o "sin datos".
+# Si no son seguidas, cada tramo se separa con comas: "2014-15 a 2015-16, 2017-18".
+texto_temporadas <- function(temporadas) {
+  t <- sort(unique(as.integer(temporadas)))
+  if (length(t) == 0) return("sin datos")
+  tramo <- cumsum(c(1L, diff(t) != 1L))
+  partes <- vapply(split(t, tramo), function(x) {
+    if (length(x) == 1) etiqueta_temporada(x)
+    else paste(etiqueta_temporada(min(x)), "a", etiqueta_temporada(max(x)))
+  }, character(1))
+  paste(partes, collapse = ", ")
+}
+
+# Cuántos países tienen datos en cada temporada (no todos llegan a 2025-26)
+paises_por_temporada <- function(tabla) {
+  r <- aggregate(pais ~ temporada, data = tabla, FUN = function(x) length(unique(x)))
+  names(r)[2] <- "paises"
+  r$paises <- as.integer(r$paises)
+  r[order(r$temporada), ]
+}
+
 # Una fila por país: % local antes, sin público y después, y cuánto cayó
 # (antes - sin público, en puntos porcentuales).
 caida_por_pais <- function(tabla, periodos = PERIODOS) {

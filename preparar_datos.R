@@ -4,6 +4,7 @@
 #   datos/localia.rds  -> resultados (local / empate / visita) por país y temporada
 #   datos/mapa.rds     -> polígonos de los 27 países (Inglaterra y Escocia por separado)
 #   datos/mundo.rds    -> polígonos de todo el mundo, para el fondo del mapa
+#   datos/partidos.rds -> versión reducida de los partidos para la tabla (página 2)
 
 suppressPackageStartupMessages({
   library(readr)
@@ -16,12 +17,17 @@ dir.create("datos", showWarnings = FALSE)
 # 1. Resultados por país y temporada ------------------------------------------
 partidos <- read_csv(
   "Matches.csv",
-  col_select = c(Division, MatchDate, FTResult),
+  col_select = c(Division, MatchDate, HomeTeam, AwayTeam, FTHome, FTAway, FTResult),
   col_types = cols(Division = col_character(), MatchDate = col_date(),
-                   FTResult = col_character())
+                   HomeTeam = col_character(), AwayTeam = col_character(),
+                   FTHome = col_double(), FTAway = col_double(), FTResult = col_character())
 )
-localia <- resumir_localia(as.data.frame(partidos))
+partidos <- as.data.frame(partidos)
+localia <- resumir_localia(partidos)
 saveRDS(localia, "datos/localia.rds")
+
+# Tabla reducida para la página 2: temporadas 2014-15 a 2025-26, 9 columnas
+saveRDS(tabla_partidos(partidos, desde = 2014L), "datos/partidos.rds")
 
 # 2. Polígonos de los países ----------------------------------------------------
 sf_use_s2(FALSE)

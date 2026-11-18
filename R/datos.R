@@ -92,6 +92,42 @@ caida_por_pais <- function(tabla, periodos = PERIODOS) {
   r
 }
 
+# Nombre del periodo de la historia al que pertenece cada temporada
+periodo_de <- function(temporada, periodos = PERIODOS) {
+  ifelse(temporada %in% periodos$antes, "Antes",
+         ifelse(temporada %in% periodos$sin_publico, "Sin público",
+                ifelse(temporada %in% periodos$despues, "Después", "Otra")))
+}
+
+# Versión reducida de los partidos para la tabla de la página 2: desde la temporada
+# `desde`, con columnas en español, ordenada del partido más reciente al más antiguo.
+# La columna `pais` (código) se conserva para filtrar por el país elegido en el mapa.
+tabla_partidos <- function(partidos, desde = 2014L, temporada_max = 2025L) {
+  p <- partidos[partidos$FTResult %in% c("H", "D", "A") &
+                  partidos$Division %in% names(DIVISION_A_PAIS), ]
+  temporada <- temporada_inicio(p$MatchDate)
+  p <- p[temporada >= desde & temporada <= temporada_max, ]
+  temporada <- temporada[temporada >= desde & temporada <= temporada_max]
+  pais <- unname(DIVISION_A_PAIS[p$Division])
+  t <- data.frame(
+    Fecha = p$MatchDate,
+    Temporada = etiqueta_temporada(temporada),
+    Periodo = periodo_de(temporada),
+    `País` = PAISES$nombre[match(pais, PAISES$codigo)],
+    Local = p$HomeTeam,
+    Visitante = p$AwayTeam,
+    `Goles local` = as.integer(p$FTHome),
+    `Goles visitante` = as.integer(p$FTAway),
+    `Ganó` = c(H = "Local", D = "Empate", A = "Visitante")[p$FTResult],
+    pais = pais,
+    check.names = FALSE, stringsAsFactors = FALSE
+  )
+  t <- t[order(t$Fecha, decreasing = TRUE), ]
+  rownames(t) <- NULL
+  t$`Ganó` <- unname(t$`Ganó`)
+  t
+}
+
 # % local y % visitante por temporada, de un país o de todos juntos.
 serie_temporal <- function(tabla, pais = NULL) {
   t <- if (is.null(pais)) tabla else tabla[tabla$pais == pais, ]

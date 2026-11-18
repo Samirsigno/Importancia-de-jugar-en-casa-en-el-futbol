@@ -81,6 +81,28 @@ test_that("caida_por_pais resta sin público a antes", {
   expect_true(is.na(c$antes[c$pais == "ESP"]))
 })
 
+test_that("periodo_de nombra el periodo de cada temporada", {
+  expect_equal(periodo_de(c(2013L, 2014L, 2019L, 2020L, 2021L, 2025L)),
+               c("Otra", "Antes", "Otra", "Sin público", "Otra", "Después"))
+})
+
+test_that("tabla_partidos deja una versión reducida y en español", {
+  p <- data.frame(
+    Division = c("SP1", "E0", "SP1"), MatchDate = as.Date(c("2020-10-01", "2016-09-01", "2010-09-01")),
+    HomeTeam = c("Sevilla", "Arsenal", "Betis"), AwayTeam = c("Celta", "Chelsea", "Getafe"),
+    FTHome = c(2, 0, 1), FTAway = c(1, 0, 3), FTResult = c("H", "D", "A"),
+    stringsAsFactors = FALSE
+  )
+  t <- tabla_partidos(p, desde = 2014L)
+  expect_equal(names(t), c("Fecha", "Temporada", "Periodo", "País", "Local", "Visitante",
+                           "Goles local", "Goles visitante", "Ganó", "pais"))
+  expect_equal(nrow(t), 2)                       # 2010 queda fuera
+  expect_equal(t$Fecha, as.Date(c("2020-10-01", "2016-09-01")))  # más reciente primero
+  expect_equal(t$Ganó, c("Local", "Empate"))
+  expect_equal(t$País, c("España", "Inglaterra"))
+  expect_equal(t$Periodo, c("Sin público", "Antes"))
+})
+
 test_that("serie_temporal junta todos los países cuando no se elige uno", {
   s <- serie_temporal(tabla_prueba())
   s20 <- s[s$temporada == 2020L, ]

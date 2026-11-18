@@ -1,0 +1,12 @@
+# Archivos de sesión de R / RStudio
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+Rplots.pdf
+
+# Datos de despliegue de shinyapps.io
+rsconnect/
+
+# Configuración local de Claude Code (launch.json sí se versiona)
+.claude/settings.local.json

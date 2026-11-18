@@ -7,6 +7,7 @@ library(shinydashboard)
 library(leaflet)
 library(ggplot2)
 library(sf)
+library(DT)
 
 source("R/datos.R")
 
@@ -15,6 +16,10 @@ localia <- readRDS("datos/localia.rds")
 mapa    <- readRDS("datos/mapa.rds")
 mapa    <- merge(mapa, caida_por_pais(localia), by.x = "codigo", by.y = "pais")
 mundo   <- readRDS("datos/mundo.rds")
+partidos <- readRDS("datos/partidos.rds")
+# Como factores, para que los filtros de la tabla sean listas desplegables
+for (col in c("Temporada", "Periodo", "País", "Ganó")) partidos[[col]] <- factor(partidos[[col]])
+partidos$Periodo <- factor(partidos$Periodo, levels = c("Antes", "Sin público", "Después", "Otra"))
 
 # Colores: azul = local, gris = visitante, naranja = efecto de jugar sin público
 COLOR_LOCAL   <- "#2a78d6"
@@ -39,7 +44,13 @@ etiquetas_mapa <- lapply(
 fmt_pct   <- function(x) if (is.na(x)) "s/d" else sprintf("%.1f%%", x)
 fmt_delta <- function(x) {
   if (is.na(x)) return("")
-  sprintf("%s%.1f pts vs. antes", if (x < 0) "−" else "+", abs(x))
+  sprintf("%s%.1f puntos porcentuales de partidos ganados por temporada",
+          if (x < 0) "−" else "+", abs(x))
+}
+# Caja de valor: descripción y, en un segundo renglón, el cambio contra "antes"
+subtitulo_caja <- function(descripcion, cambio = NULL) {
+  if (is.null(cambio)) return(descripcion)
+  tagList(descripcion, br(), span(class = "cambio", fmt_delta(cambio)))
 }
 
 estilos <- "
@@ -50,11 +61,19 @@ estilos <- "
   .bg-blue   { background-color: #256abf !important; }
   .bg-orange { background-color: #b8461a !important; }
   .small-box h3 { font-size: 32px; }
-  .small-box p  { font-size: 14px; }
+  .small-box p  { font-size: 14px; min-height: 60px; }
+  .small-box .cambio { font-weight: 600; font-size: 13px; }
   .box-title { font-size: 16px; }
   .leaflet-container { background: #eef2f5; }
+  #tabla .selectize-dropdown { min-width: 140px; }
+  #tabla thead td input { width: 100% !important; }
+  #tabla thead .has-feedback .form-control { padding-left: 6px; padding-right: 20px; font-size: 13px; }
 "
-temporada_corta <- function(x) sprintf("%02d-%02d", x %% 100, (x + 1) %% 100)
+# La gráfica empieza en la temporada 2015-16; el eje muestra el año en que empieza (25 = 2025-26)
+INICIO_GRAFICA <- 2015L
+# Eje: una marca por temporada y etiqueta ("2020-21") solo en las pares, para que no se
+# amontonen; así queda etiquetada la temporada sin público, que es el centro de la historia
+etiqueta_eje <- function(x) ifelse(as.integer(x) %% 2L == 0L, etiqueta_temporada(x), "")
 
 # Interfaz -------------------------------------------------------------------
 ui <- dashboardPage(
@@ -85,15 +104,23 @@ ui <- dashboardPage(
         ),
         fluidRow(
           box(width = 6, title = "¿Dónde bajó más la victoria local sin público?",
-              leafletOutput("mapa", height = 340)),
+              leafletOutput("mapa", height = 315)),
           box(width = 6, title = textOutput("titulo_grafica", inline = TRUE),
-              plotOutput("grafica", height = 340))
+              plotOutput("grafica", height = 315))
         )
       ),
       tabItem(
         "datos",
-        fluidRow(box(width = 12, title = "Los datos",
-                     p("Aquí irá la tabla interactiva (DT) con una versión reducida de los partidos.")))
+        fluidRow(column(12, div(
+          class = "intro",
+          h2("Los partidos"),
+          p("Versión reducida del dataset: partidos de las temporadas 2014-15 a 2025-26 en 27 países. ",
+            "Si elegiste un país en el mapa, la tabla muestra solo ese país. ",
+            "Usa los filtros de cada columna o el buscador; por ejemplo, filtra ",
+            strong("Periodo = Sin público"), ".")
+        ))),
+        fluidRow(column(12, div(class = "seleccion", uiOutput("seleccion_tabla")))),
+        fluidRow(box(width = 12, DTOutput("tabla")))
       )
     )
   )
@@ -108,6 +135,7 @@ server <- function(input, output, session) {
     if (!is.null(id) && id %in% PAISES$codigo) pais_sel(id)
   })
   observeEvent(input$ver_todos, pais_sel(NULL))
+  observeEvent(input$ver_todos_tabla, pais_sel(NULL))
 
   nombre <- reactive({
     p <- pais_sel()
@@ -130,13 +158,13 @@ server <- function(input, output, session) {
   ))
   output$caja_sin_publico <- renderValueBox(valueBox(
     fmt_pct(pct()$sin_publico),
-    paste0("ganó sin público (2020-21) · ", fmt_delta(pct()$sin_publico - pct()$antes)),
+    subtitulo_caja("ganó sin público (2020-21)", pct()$sin_publico - pct()$antes),
     icon = icon("user-slash"), color = "orange"
   ))
   output$caja_despues <- renderValueBox(valueBox(
     fmt_pct(pct()$despues),
-    paste0("gana con público de vuelta (2022-23 a 2025-26) · ",
-           fmt_delta(pct()$despues - pct()$antes)),
+    subtitulo_caja("gana con público de vuelta (2022-23 a 2025-26)",
+                   pct()$despues - pct()$antes),
     icon = icon("users"), color = "blue"
   ))
 
@@ -165,10 +193,49 @@ server <- function(input, output, session) {
     }
   })
 
-  output$titulo_grafica <- renderText(paste0(nombre(), ": % de partidos ganados por temporada"))
+  # Página 2: tabla de partidos (sigue al país elegido en el mapa)
+  partidos_sel <- reactive({
+    p <- pais_sel()
+    if (is.null(p)) partidos else partidos[partidos$pais == p, ]
+  })
+
+  output$seleccion_tabla <- renderUI({
+    n <- format(nrow(partidos_sel()), big.mark = ",")
+    if (is.null(pais_sel())) {
+      tagList("Mostrando: ", strong("todos los países"), sprintf(" (%s partidos)", n))
+    } else {
+      tagList("Mostrando: ", strong(nombre()), sprintf(" (%s partidos) · ", n),
+              actionLink("ver_todos_tabla", "ver todos los países"))
+    }
+  })
+
+  output$tabla <- renderDT({
+    datatable(
+      partidos_sel()[, setdiff(names(partidos_sel()), "pais")],
+      rownames = FALSE, filter = "top",
+      # Sin scrollX: con él, las listas de los filtros quedan recortadas bajo el encabezado
+      options = list(
+        pageLength = 15, lengthMenu = c(15, 50, 100),
+        language = list(url = "//cdn.datatables.net/plug-ins/1.13.6/i18n/es-ES.json"),
+        # Los filtros de DT dicen "All"; al terminar de cargar la tabla se cambian a "Todos"
+        initComplete = JS("function() {
+          var cont = $(this.api().table().container());
+          setTimeout(function() {
+            cont.find('thead select').each(function() {
+              if (this.selectize) { this.selectize.settings.placeholder = 'Todos'; this.selectize.updatePlaceholder(); }
+            });
+            cont.find('thead input[placeholder=\"All\"]').attr('placeholder', 'Todos');
+          }, 0);
+        }")
+      )
+    )
+  }, server = TRUE)
+
+  output$titulo_grafica <-renderText(paste0(nombre(), ": % de partidos ganados por temporada"))
 
   output$grafica <- renderPlot({
     s <- serie_temporal(localia, pais_sel())
+    s <- s[s$temporada >= INICIO_GRAFICA, ]
     largo <- rbind(
       data.frame(temporada = s$temporada, pct = s$pct_local, quien = "Local"),
       data.frame(temporada = s$temporada, pct = s$pct_visita, quien = "Visitante")
@@ -187,17 +254,20 @@ server <- function(input, output, session) {
       geom_point(size = 1.6) +
       geom_text(data = ultimo, aes(label = quien), hjust = -0.2, colour = TINTA, size = 4) +
       scale_colour_manual(values = c(Local = COLOR_LOCAL, Visitante = COLOR_VISITA), name = NULL) +
-      scale_x_continuous(breaks = seq(2000, 2025, 5), labels = temporada_corta,
+      scale_x_continuous(breaks = INICIO_GRAFICA:2025L, labels = etiqueta_eje,
                          expand = expansion(add = c(0.5, 0.8))) +
       scale_y_continuous(labels = function(x) paste0(x, "%"), breaks = seq(20, 60, 10)) +
       coord_cartesian(ylim = c(15, 66), clip = "off") +
-      labs(x = NULL, y = NULL,
+      labs(x = "Temporada", y = NULL,
            caption = sprintf("Línea punteada: el local ganaba %.1f%% antes (2014-15 a 2018-19)", antes)) +
       theme_minimal(base_size = 14) +
       theme(legend.position = "top", legend.justification = "left",
             panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
             panel.grid.major.y = element_line(colour = "#e1e0d9"),
             axis.text = element_text(colour = "#898781"),
+            axis.title.x = element_text(colour = TINTA, size = 11, margin = margin(t = 6)),
+            axis.ticks.x = element_line(colour = "#c3c2b7"),
+            axis.ticks.length.x = unit(4, "pt"),
             plot.caption = element_text(colour = TINTA, size = 11, hjust = 0),
             plot.caption.position = "plot",
             plot.margin = margin(5, 80, 5, 5))
